@@ -1400,11 +1400,14 @@ GEN.speed_conv = () => {
   return { html: `時速 ${X} km = 秒速 <b class="box">□</b> m`, text: `時速${X}km = 秒速□m`, slots: [slot(ans, 'm')], units: () => [speedChain(X, 'km', '時間', [[1000, 'm', 1, 'km'], [1, '時間', 3600, '秒']], ans.toDec(), 'm', '秒', `${X} × 1000 ÷ 3600 = ${ans.toDec()}`)], explain: () => figFrames(rateFig('道のり (m)', '時間 (秒)', [{ pos: 1, t: ans.toDec(), b: '1', ut: true }, { pos: 3600, t: String(X * 1000), b: '3600' }]), `時速 ${X} km は、1時間 (3600秒) に ${X * 1000} m 進む速さです。`, `1秒あたりにすると、${X * 1000} ÷ 3600 = ${ans.toDec()} m。秒速 ${ans.toDec()} m`) };
 };
 // 二本の数直線 (速さ・単位量あたり): known = [上, 下] の組、ask = [上, 下] の組 (□ はどちらか)
+// せいり用の図は 矢印 (×6 など) を出さない (答えの式が 見えてしまうため)
+let rateFigBare = false;
+const orgFig = (p) => { rateFigBare = true; try { return p.explain()[0].fig || ''; } finally { rateFigBare = false; } };
 function rateFig(top, bot, pairs) {
   // 下の目もりが何倍になったかを、上にも同じ矢印で示す (比例の関係)
   const arrows = [];
   const k = pairs.find((p) => !p.ut && !p.ub), u = pairs.find((p) => p.ut);
-  if (k && u && !pairs.some((p) => p.ub)) {
+  if (!rateFigBare && k && u && !pairs.some((p) => p.ub)) {
     const r = u.pos / k.pos; const near = (x) => Math.abs(x - Math.round(x)) < 1e-9;
     const s = near(r) ? `×${Math.round(r)}` : near(1 / r) ? `÷${Math.round(1 / r)}` : near(r * 10) ? `×${(Math.round(r * 10) / 10)}` : null;
     if (s) arrows.push({ from: k.pos, to: u.pos, s, side: 'top' }, { from: k.pos, to: u.pos, s, side: 'bot' });
@@ -1412,43 +1415,50 @@ function rateFig(top, bot, pairs) {
   return figDoubleLine({ top, bot, cols: [{ pos: 0, t: '0', b: '0' }, ...pairs.map((p) => ({ pos: p.pos, t: p.t, b: p.b, ut: p.ut, ub: p.ub }))], arrows, label: `${top}と${bot}の二本の数直線` });
 }
 function minText(M) { const h = Math.floor(M / 60), m = M % 60; return h && m ? `${h}時間${m}分` : h ? `${h}時間` : `${m}分`; }
+// --- せいり: 答えを計算する前に「どの式で もとめるか」を えらぶ (思考の整理) ---
+// right: 正しい式、wrongs: まちがいの式 2つ、rule: ことばの式
+function withOrg(p, right, wrongs, rule) {
+  const cs = shuffle([{ id: 'r', html: right }, ...wrongs.map((w, i) => ({ id: `w${i}`, html: w }))]);
+  p.org = { choices: cs, ans: 'r', right, rule };
+  return p;
+}
 GEN.speed = () => {
   const v = ri(0, 3);
   if (v === 0) {
     let S, M, D;
     do { S = ri(4, 20) * 5; M = pick([20, 30, 40, 45, 90, 100, 150, 75, 80]); D = new Fr(S * M, 60); } while (D.decPlaces() > 1);
     const H = new Fr(M, 60);
-    return { html: `時速 ${S} km で ${minText(M)} 進むと、道のりは <b class="box">□</b> km`, text: `時速${S}kmで${minText(M)} → □km`, slots: [slot(D, 'km')], units: () => rateUnitFrames({ top: 'km', bot: '時間', rate: S, cnt: decOrFr(H), tot: D.toDec(), n: H, kind: 'total' }), explain: () => figFrames(rateFig('道のり (km)', '時間', [{ pos: 1, t: String(S), b: '1時間' }, { pos: H.val(), t: D.toDec(), b: minText(M), ut: true }]), '道のり = 速さ × 時間 です。二本の数直線で、1時間に ${S} km 進むようすを表します。'.replace('${S}', S), `速さが「時速」なので、時間を「時間」の単位にそろえます: ${minText(M)} = ${frHTML(H, false)} 時間${H.terminating() ? ` = ${H.toDec()} 時間` : ''}`, `${S} × ${frHTML(H, false)} = ${D.toDec()} km`) };
+    return withOrg({ html: `時速 ${S} km で ${minText(M)} 進むと、道のりは <b class="box">□</b> km`, text: `時速${S}kmで${minText(M)} → □km`, slots: [slot(D, 'km')], units: () => rateUnitFrames({ top: 'km', bot: '時間', rate: S, cnt: decOrFr(H), tot: D.toDec(), n: H, kind: 'total' }), explain: () => figFrames(rateFig('道のり (km)', '時間', [{ pos: 1, t: String(S), b: '1時間' }, { pos: H.val(), t: D.toDec(), b: minText(M), ut: true }]), '道のり = 速さ × 時間 です。二本の数直線で、1時間に ${S} km 進むようすを表します。'.replace('${S}', S), `速さが「時速」なので、時間を「時間」の単位にそろえます: ${minText(M)} = ${frHTML(H, false)} 時間${H.terminating() ? ` = ${H.toDec()} 時間` : ''}`, `${S} × ${frHTML(H, false)} = ${D.toDec()} km`) }, `時速${S}km × ${minText(M)}`, [`時速${S}km ÷ ${minText(M)}`, `${minText(M)} ÷ 時速${S}km`], '道のり = 速さ × 時間');
   }
   if (v === 1) {
     let V, D, T;
     do { V = ri(5, 20) * 5; T = ri(8, 40); D = new Fr(V * T, 1000); } while (D.decPlaces() > 2);
-    return { html: `${D.toDec()} km の道のりを 分速 ${V} m で歩くと、<b class="box">□</b> 分かかる`, text: `${D.toDec()}km を分速${V}m → □分`, slots: [slot(T, '分')], units: () => rateUnitFrames({ top: 'm', bot: '分', rate: V, cnt: T, tot: V * T, n: T, kind: 'count' }), explain: () => figFrames(rateFig('道のり (m)', '時間 (分)', [{ pos: 1, t: String(V), b: '1' }, { pos: T, t: String(V * T), b: String(T), ub: true }]), '時間 = 道のり ÷ 速さ です。1分に ' + V + ' m 進みます。', `速さが「m」なので、道のりも m にそろえます: ${D.toDec()} km = ${V * T} m`, `${V * T} ÷ ${V} = ${T} 分`) };
+    return withOrg({ html: `${D.toDec()} km の道のりを 分速 ${V} m で歩くと、<b class="box">□</b> 分かかる`, text: `${D.toDec()}km を分速${V}m → □分`, slots: [slot(T, '分')], units: () => rateUnitFrames({ top: 'm', bot: '分', rate: V, cnt: T, tot: V * T, n: T, kind: 'count' }), explain: () => figFrames(rateFig('道のり (m)', '時間 (分)', [{ pos: 1, t: String(V), b: '1' }, { pos: T, t: String(V * T), b: String(T), ub: true }]), '時間 = 道のり ÷ 速さ です。1分に ' + V + ' m 進みます。', `速さが「m」なので、道のりも m にそろえます: ${D.toDec()} km = ${V * T} m`, `${V * T} ÷ ${V} = ${T} 分`) }, `${D.toDec()}km ÷ 分速${V}m`, [`${D.toDec()}km × 分速${V}m`, `分速${V}m ÷ ${D.toDec()}km`], '時間 = 道のり ÷ 速さ');
   }
   if (v === 2) {
     let D, T, S;
     do { T = pick([20, 30, 40, 45, 15, 90, 120]); S = ri(3, 18) * 5; D = new Fr(S * T, 60); } while (D.decPlaces() > 1);
-    return { html: `${D.toDec()} km を ${minText(T)} で走る車の速さは、時速 <b class="box">□</b> km`, text: `${D.toDec()}kmを${minText(T)} → 時速□km`, slots: [slot(S, 'km')], units: () => rateUnitFrames({ top: 'km', bot: '時間', rate: S, cnt: decOrFr(new Fr(T, 60)), tot: D.toDec(), n: new Fr(T, 60), kind: 'per', word: '時速' }), explain: () => figFrames(rateFig('道のり (km)', '時間', [{ pos: 60, t: String(S), b: '1時間', ut: true }, { pos: T, t: D.toDec(), b: minText(T) }]), '速さ = 道のり ÷ 時間 です。1時間 (60分) あたりに進む道のりを求めます。', `時速を求めるので、時間を「時間」の単位にそろえます: ${minText(T)} = ${frHTML(new Fr(T, 60), false)} 時間`, `${D.toDec()} ÷ ${frHTML(new Fr(T, 60), false)} = ${S}。時速 ${S} km`, `<small>別の考え方: ${minText(T)}で ${D.toDec()} km → 60分では ${D.toDec()} × 60 ÷ ${T} = ${S} km</small>`) };
+    return withOrg({ html: `${D.toDec()} km を ${minText(T)} で走る車の速さは、時速 <b class="box">□</b> km`, text: `${D.toDec()}kmを${minText(T)} → 時速□km`, slots: [slot(S, 'km')], units: () => rateUnitFrames({ top: 'km', bot: '時間', rate: S, cnt: decOrFr(new Fr(T, 60)), tot: D.toDec(), n: new Fr(T, 60), kind: 'per', word: '時速' }), explain: () => figFrames(rateFig('道のり (km)', '時間', [{ pos: 60, t: String(S), b: '1時間', ut: true }, { pos: T, t: D.toDec(), b: minText(T) }]), '速さ = 道のり ÷ 時間 です。1時間 (60分) あたりに進む道のりを求めます。', `時速を求めるので、時間を「時間」の単位にそろえます: ${minText(T)} = ${frHTML(new Fr(T, 60), false)} 時間`, `${D.toDec()} ÷ ${frHTML(new Fr(T, 60), false)} = ${S}。時速 ${S} km`, `<small>別の考え方: ${minText(T)}で ${D.toDec()} km → 60分では ${D.toDec()} × 60 ÷ ${T} = ${S} km</small>`) }, `${D.toDec()}km ÷ ${minText(T)}`, [`${minText(T)} ÷ ${D.toDec()}km`, `${D.toDec()}km × ${minText(T)}`], '速さ = 道のり ÷ 時間');
   }
   let V, T, D;
   do { V = ri(3, 20) * 10; T = ri(5, 45); D = new Fr(V * T, 1000); } while (D.decPlaces() > 2);
-  return { html: `分速 ${V} m で ${T} 分 進むと、道のりは <b class="box">□</b> km`, text: `分速${V}mで${T}分 → □km`, slots: [slot(D, 'km')], units: () => [...rateUnitFrames({ top: 'm', bot: '分', rate: V, cnt: T, tot: V * T, n: T, kind: 'total' }), convUnitFrame(V * T, 'm', D.toDec(), 'km', [1, 'km'], [1000, 'm'], `${V * T} ÷ 1000 = ${D.toDec()}`)], explain: () => figFrames(rateFig('道のり (m)', '時間 (分)', [{ pos: 1, t: String(V), b: '1' }, { pos: T, t: String(V * T), b: String(T), ut: true }]), '道のり = 速さ × 時間 です。', `${V} × ${T} = ${V * T} m`, `答えは km なので、${V * T} m = ${D.toDec()} km`) };
+  return withOrg({ html: `分速 ${V} m で ${T} 分 進むと、道のりは <b class="box">□</b> km`, text: `分速${V}mで${T}分 → □km`, slots: [slot(D, 'km')], units: () => [...rateUnitFrames({ top: 'm', bot: '分', rate: V, cnt: T, tot: V * T, n: T, kind: 'total' }), convUnitFrame(V * T, 'm', D.toDec(), 'km', [1, 'km'], [1000, 'm'], `${V * T} ÷ 1000 = ${D.toDec()}`)], explain: () => figFrames(rateFig('道のり (m)', '時間 (分)', [{ pos: 1, t: String(V), b: '1' }, { pos: T, t: String(V * T), b: String(T), ut: true }]), '道のり = 速さ × 時間 です。', `${V} × ${T} = ${V * T} m`, `答えは km なので、${V * T} m = ${D.toDec()} km`) }, `分速${V}m × ${T}分`, [`分速${V}m ÷ ${T}分`, `${T}分 ÷ 分速${V}m`], '道のり = 速さ × 時間');
 };
 GEN.per_unit = () => {
   const v = ri(0, 2);
   if (v === 0) { const N = pick(['2', '3', '4', '5', '6', '1.5', '2.5', '0.8']); const u = ri(3, 30) * 10; const P = Fr.dec(N).mul(u); if (!P.isInt()) return GEN.per_unit();
-    return { html: `${N} m で ${P.n} 円のリボン。1 m あたりのねだんは <b class="box">□</b> 円`, text: `${N}mで${P.n}円 → 1mあたり□円`, slots: [slot(u, '円')], units: () => rateUnitFrames({ top: '円', bot: 'm', rate: u, cnt: N, tot: P.n, n: Fr.dec(N), kind: 'per' }), explain: () => figFrames(rateFig('代金 (円)', '長さ (m)', [{ pos: 1, t: String(u), b: '1', ut: true }, { pos: N, t: String(P.n), b: String(N) }]), '1あたりの量 = 全体の量 ÷ いくつ分 です。数直線で、${N} m から 1 m にもどります。'.replace('${N}', N), `${P.n} ÷ ${N} = ${u} 円`) }; }
+    return withOrg({ html: `${N} m で ${P.n} 円のリボン。1 m あたりのねだんは <b class="box">□</b> 円`, text: `${N}mで${P.n}円 → 1mあたり□円`, slots: [slot(u, '円')], units: () => rateUnitFrames({ top: '円', bot: 'm', rate: u, cnt: N, tot: P.n, n: Fr.dec(N), kind: 'per' }), explain: () => figFrames(rateFig('代金 (円)', '長さ (m)', [{ pos: 1, t: String(u), b: '1', ut: true }, { pos: N, t: String(P.n), b: String(N) }]), '1あたりの量 = 全体の量 ÷ いくつ分 です。数直線で、${N} m から 1 m にもどります。'.replace('${N}', N), `${P.n} ÷ ${N} = ${u} 円`) }, `${P.n}円 ÷ ${N}m`, [`${N}m ÷ ${P.n}円`, `${P.n}円 × ${N}m`], '1あたり = 全体 ÷ いくつ分'); }
   if (v === 1) { const A = ri(4, 40); const dns = ri(5, 90) * 10; const B = A * dns;
-    return { html: `面積 ${A} km² の町に ${B} 人が住んでいます。人口密度 (1 km² あたりの人数) は <b class="box">□</b> 人`, text: `${A}km²に${B}人 → 人口密度□人`, slots: [slot(dns, '人')], units: () => rateUnitFrames({ top: '人', bot: 'km²', rate: dns, cnt: A, tot: B, n: A, kind: 'per', word: '人口密度' }), explain: () => figFrames(rateFig('人数 (人)', '面積 (km²)', [{ pos: 1, t: String(dns), b: '1', ut: true }, { pos: A, t: String(B), b: String(A) }]), '人口密度 = 人数 ÷ 面積 (km²) です。1 km² あたりの人数を求めます。', `${B} ÷ ${A} = ${dns} 人`) }; }
+    return withOrg({ html: `面積 ${A} km² の町に ${B} 人が住んでいます。人口密度 (1 km² あたりの人数) は <b class="box">□</b> 人`, text: `${A}km²に${B}人 → 人口密度□人`, slots: [slot(dns, '人')], units: () => rateUnitFrames({ top: '人', bot: 'km²', rate: dns, cnt: A, tot: B, n: A, kind: 'per', word: '人口密度' }), explain: () => figFrames(rateFig('人数 (人)', '面積 (km²)', [{ pos: 1, t: String(dns), b: '1', ut: true }, { pos: A, t: String(B), b: String(A) }]), '人口密度 = 人数 ÷ 面積 (km²) です。1 km² あたりの人数を求めます。', `${B} ÷ ${A} = ${dns} 人`) }, `${B}人 ÷ ${A}km²`, [`${A}km² ÷ ${B}人`, `${B}人 × ${A}km²`], '人口密度 = 人数 ÷ 面積'); }
   const L = ri(5, 40); const k = ri(8, 25); const D = L * k;
-  return { html: `ガソリン ${L} L で ${D} km 走る車。1 L あたり <b class="box">□</b> km 走る`, text: `${L}Lで${D}km → 1Lあたり□km`, slots: [slot(k, 'km')], units: () => rateUnitFrames({ top: 'km', bot: 'L', rate: k, cnt: L, tot: D, n: L, kind: 'per' }), explain: () => figFrames(rateFig('道のり (km)', 'ガソリン (L)', [{ pos: 1, t: String(k), b: '1', ut: true }, { pos: L, t: String(D), b: String(L) }]), '1 L あたりの道のり = 道のり ÷ ガソリンの量 です。', `${D} ÷ ${L} = ${k} km`) };
+  return withOrg({ html: `ガソリン ${L} L で ${D} km 走る車。1 L あたり <b class="box">□</b> km 走る`, text: `${L}Lで${D}km → 1Lあたり□km`, slots: [slot(k, 'km')], units: () => rateUnitFrames({ top: 'km', bot: 'L', rate: k, cnt: L, tot: D, n: L, kind: 'per' }), explain: () => figFrames(rateFig('道のり (km)', 'ガソリン (L)', [{ pos: 1, t: String(k), b: '1', ut: true }, { pos: L, t: String(D), b: String(L) }]), '1 L あたりの道のり = 道のり ÷ ガソリンの量 です。', `${D} ÷ ${L} = ${k} km`) }, `${D}km ÷ ${L}L`, [`${L}L ÷ ${D}km`, `${D}km × ${L}L`], '1Lあたり = 道のり ÷ ガソリンの量');
 };
 GEN.per_total = () => {
   const v = ri(0, 1);
   if (v === 0) { const u = ri(4, 40) * 5; const N = pick(['2.4', '3.5', '1.2', '0.6', '4', '2.5', '1.8']); const P = Fr.dec(N).mul(u); if (!P.isInt()) return GEN.per_total();
-    return { html: `1 m あたり ${u} 円のロープを ${N} m 買うと、代金は <b class="box">□</b> 円`, text: `1mあたり${u}円 × ${N}m → □円`, slots: [slot(P, '円')], units: () => rateUnitFrames({ top: '円', bot: 'm', rate: u, cnt: N, tot: P.n, n: Fr.dec(N), kind: 'total' }), explain: () => figFrames(rateFig('代金 (円)', '長さ (m)', [{ pos: 1, t: String(u), b: '1' }, { pos: Fr.dec(String(N)).val(), t: String(P.n), b: String(N), ut: true }]), '全体の量 = 1あたりの量 × いくつ分 です。', `${u} × ${N} = ${P.n} 円`) }; }
+    return withOrg({ html: `1 m あたり ${u} 円のロープを ${N} m 買うと、代金は <b class="box">□</b> 円`, text: `1mあたり${u}円 × ${N}m → □円`, slots: [slot(P, '円')], units: () => rateUnitFrames({ top: '円', bot: 'm', rate: u, cnt: N, tot: P.n, n: Fr.dec(N), kind: 'total' }), explain: () => figFrames(rateFig('代金 (円)', '長さ (m)', [{ pos: 1, t: String(u), b: '1' }, { pos: Fr.dec(String(N)).val(), t: String(P.n), b: String(N), ut: true }]), '全体の量 = 1あたりの量 × いくつ分 です。', `${u} × ${N} = ${P.n} 円`) }, `${u}円 × ${N}m`, [`${u}円 ÷ ${N}m`, `${N}m ÷ ${u}円`], '全体 = 1あたり × いくつ分'); }
   const u = ri(4, 40) * 5; const N = pick(['2.4', '3.5', '1.2', '0.6', '4', '2.5', '1.8', '6']); const P = Fr.dec(N).mul(u); if (!P.isInt()) return GEN.per_total();
-  return { html: `1 m あたり ${u} 円のロープを ${P.n} 円分買うと、長さは <b class="box">□</b> m`, text: `1mあたり${u}円で${P.n}円分 → □m`, slots: [slot(Fr.dec(N), 'm')], units: () => rateUnitFrames({ top: '円', bot: 'm', rate: u, cnt: N, tot: P.n, n: Fr.dec(N), kind: 'count' }), explain: () => figFrames(rateFig('代金 (円)', '長さ (m)', [{ pos: 1, t: String(u), b: '1' }, { pos: Fr.dec(String(N)).val(), t: String(P.n), b: String(N), ub: true }]), 'いくつ分 = 全体の量 ÷ 1あたりの量 です。', `${P.n} ÷ ${u} = ${N} m`) };
+  return withOrg({ html: `1 m あたり ${u} 円のロープを ${P.n} 円分買うと、長さは <b class="box">□</b> m`, text: `1mあたり${u}円で${P.n}円分 → □m`, slots: [slot(Fr.dec(N), 'm')], units: () => rateUnitFrames({ top: '円', bot: 'm', rate: u, cnt: N, tot: P.n, n: Fr.dec(N), kind: 'count' }), explain: () => figFrames(rateFig('代金 (円)', '長さ (m)', [{ pos: 1, t: String(u), b: '1' }, { pos: Fr.dec(String(N)).val(), t: String(P.n), b: String(N), ub: true }]), 'いくつ分 = 全体の量 ÷ 1あたりの量 です。', `${P.n} ÷ ${u} = ${N} m`) }, `${P.n}円 ÷ ${u}円`, [`${u}円 ÷ ${P.n}円`, `${P.n}円 × ${u}円`], 'いくつ分 = 全体 ÷ 1あたり');
 };
 GEN.compare = () => {
   const v = ri(0, 1);
@@ -2252,4 +2262,31 @@ function makeProblem(type, level) {
   return p;
 }
 
-if (typeof module !== 'undefined') module.exports = { Fr, GEN, makeProblem, LESSONS, STAGES, TRACKS, LEVEL_RAMP, rampOf, maxLevel, levelTypes, judgeSlot, parseAnswer, addSubFrames, mulFrames, divFrames, exprSteps, gridHTML, setRnd: (f) => { rnd = f; } };
+// ===== はやわざ (1分チャレンジ): 暗算の瞬発力 =====
+// gen() → { q: 式 (□ があれば そこが答え), a: 答え (文字) }。stars: ★1〜3 に必要な正解数 (1分)
+const SPEED_SEC = 60;
+const frDec = (fr) => fr.toDec();
+const SPEED_DRILLS = {
+  kuku: { name: '九九', sub: '7 × 8 など', stars: [20, 30, 40], gen: () => { const a = ri(2, 9), b = ri(2, 9); return { q: `${a} × ${b}`, a: String(a * b) }; } },
+  kukudiv: { name: '九九の わり算', sub: '56 ÷ 7 など', stars: [15, 25, 35], gen: () => { const b = ri(2, 9), q = ri(2, 9); return { q: `${b * q} ÷ ${b}`, a: String(q) }; } },
+  hosu: { name: 'あと いくつ', sub: '10・100・1000 に なる数', stars: [12, 20, 28], gen: () => { const k = pick([10, 100, 100, 1000]); const x = k === 10 ? ri(1, 9) : k === 100 ? ri(11, 99) : ri(11, 99) * 10 + pick([0, 0, 5]); return { q: `${x} + □ = ${k}`, a: String(k - x) }; } },
+  add2: { name: '2けたの たし算・ひき算', sub: '47 + 38、83 − 29', stars: [10, 16, 22], gen: () => { if (rnd() < 0.5) { const a = ri(15, 79), b = ri(12, 99 - a + 20); return { q: `${a} + ${b}`, a: String(a + b) }; } const a = ri(31, 99), b = ri(12, a - 5); return { q: `${a} − ${b}`, a: String(a - b) }; } },
+  kufu: { name: 'くふうして かけ算', sub: '× 5、25 × 4、× 11 など', stars: [8, 13, 18], gen: () => { const k = ri(0, 3);
+    if (k === 0) { const x = ri(6, 49) * 2; return { q: `${x} × 5`, a: String(x * 5) }; }
+    if (k === 1) { const m = ri(2, 9) * 4; return { q: `25 × ${m}`, a: String(25 * m) }; }
+    if (k === 2) { const x = ri(12, 45); return { q: `${x} × 11`, a: String(x * 11) }; }
+    const m = ri(2, 6) * 8; return { q: `125 × ${m}`, a: String(125 * m) }; } },
+  shift: { name: '10倍・100倍・10分の1', sub: '3.7 × 10、45 ÷ 100', stars: [10, 16, 22], gen: () => { const x = Fr.dec(pick([String(ri(1, 99)), (ri(11, 999) / 10).toFixed(1), (ri(101, 999) / 100).toFixed(2)])); const [op, k] = pick([['×', 10], ['×', 100], ['÷', 10], ['÷', 100]]); const v = op === '×' ? x.mul(k) : x.div(k); return { q: `${x.toDec()} ${op} ${k}`, a: frDec(v) }; } },
+  tani: { name: '単位の かんさん', sub: 'km と m、kg と g、時間と分', stars: [8, 13, 18], gen: () => {
+    const U = [['km', 'm', 1000], ['kg', 'g', 1000], ['L', 'mL', 1000], ['m', 'cm', 100], ['cm', 'mm', 10], ['L', 'dL', 10], ['時間', '分', 60], ['分', '秒', 60]];
+    const [big, small, r] = pick(U);
+    if (r === 60) { if (rnd() < 0.5) { const h = pick(['1.5', '2.5', '0.5', '0.25', '1.25', '3']); return { q: `${h} ${big} = □ ${small}`, a: frDec(Fr.dec(h).mul(60)) }; } const m = pick([90, 150, 30, 45, 75, 120, 180]); return { q: `${m} ${small} = □ ${big}`, a: frDec(new Fr(m, 60)) }; }
+    if (rnd() < 0.5) { const x = Fr.dec(pick([String(ri(2, 9)), (ri(11, 99) / 10).toFixed(1), (ri(101, 999) / 100).toFixed(2)])); return { q: `${x.toDec()} ${big} = □ ${small}`, a: frDec(x.mul(r)) }; }
+    const y = r === 10 ? ri(11, 99) : ri(2, 99) * (r === 1000 ? 50 : 5); return { q: `${y} ${small} = □ ${big}`, a: frDec(new Fr(y, r)) }; } },
+};
+SPEED_DRILLS.mix = { name: 'ミックス', sub: 'ぜんぶを まぜて', stars: [10, 16, 22], gen: () => SPEED_DRILLS[pick(Object.keys(SPEED_DRILLS).filter((k) => k !== 'mix'))].gen() };
+const speedStars = (key, c) => SPEED_DRILLS[key].stars.filter((t) => c >= t).length;
+// 入力が答えと同じ数か (小数・整数どちらでも)
+function speedOk(input, ans) { if (!/^\d+(\.\d+)?$/.test(input)) return false; try { return Fr.dec(input).eq(Fr.dec(ans)); } catch (e) { return false; } }
+
+if (typeof module !== 'undefined') module.exports = { Fr, GEN, makeProblem, LESSONS, STAGES, TRACKS, LEVEL_RAMP, rampOf, maxLevel, SPEED_DRILLS, SPEED_SEC, speedStars, speedOk, levelTypes, judgeSlot, parseAnswer, addSubFrames, mulFrames, divFrames, exprSteps, gridHTML, setRnd: (f) => { rnd = f; } };

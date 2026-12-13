@@ -6,7 +6,7 @@ let LS_KEY = trialMode ? TRIAL_KEY : CHILD_KEY;
 const SESSION_LEN = 10;
 // ===== 点数・メダル・タイム =====
 // 正解 100点 (しくみを見てから正解 50点)、れんぞく正解・自己ベスト・見直しで少しボーナス
-const PTS = { ok: 100, hint: 50, streak: 10, streakMax: 30, pb: 20, review: 20 };
+const PTS = { ok: 100, hint: 50, streak: 10, streakMax: 30, pb: 20, review: 20, org: 10 };
 const MEDAL = ['', '銅', '銀', '金'];
 const medalHTML = (m) => (m ? `<span class="medal m${m}" title="${MEDAL[m]}メダル">${MEDAL[m]}</span>` : '');
 function fmtSec(ms) { const t = Math.round(ms / 1000); return t < 60 ? `${t}秒` : `${Math.floor(t / 60)}分${String(t % 60).padStart(2, '0')}秒`; }
@@ -27,7 +27,7 @@ function nextMedalText(items) {
 function allCourses() { const ks = []; for (const st of Object.keys(STAGES)) { ks.push(st); if (STAGES[st].levels) Object.keys(STAGES[st].levels).forEach((n) => ks.push(`${st}:${n}`)); } return ks; }
 const elapsed = () => (sess.hiddenAt ? sess.hiddenAt : Date.now()) - sess.t0;
 function freshState() {
-  return { v: 3, updatedAt: 0, unlocked: { A1: true, B1: true }, best: {}, mistakes: {}, typeStats: {}, fastest: {}, sessions: [], feedback: [] };
+  return { v: 3, updatedAt: 0, unlocked: { A1: true, B1: true }, best: {}, mistakes: {}, typeStats: {}, fastest: {}, sessions: [], feedback: [], speed: {} };
 }
 // v1 (A1=整数・小数, A2=分数, A3=まぜた計算) → v2 (A1=整数, A2=小数, A3=分数, A4=まぜた計算)
 function migrate(s) {
@@ -153,7 +153,7 @@ function nextProblem(first) {
   sess.phase = 'answer'; // answer | done
   sess.result = null;
   sess.t0 = Date.now();
-  sess.hint = false; sess.splitOpen = false; sess.frame = 0; sess.sideTab = 'memo'; sess.frames = null; sess.reviewed = false; sess.hiddenAt = null;
+  sess.hint = false; sess.splitOpen = false; sess.org = null; sess.frame = 0; sess.sideTab = 'memo'; sess.frames = null; sess.reviewed = false; sess.hiddenAt = null;
   sess.msg = null;
   render();
   if (memo) memo.clear();
@@ -169,13 +169,14 @@ function recordAnswer(ok, givenText) {
   const extra = !!sess.plan[sess.idx].extra;
   const item = { type: p.type, stage: p.stage, level: p.level, q: p.text, given: givenText, answer: p.answerText, ok, hint: sess.hint, ms: elapsed(), extra };
   if (sess.splitOpen) item.split = true;
+  if (p.org) item.org = sess.org ? (sess.org.skip ? 'skip' : sess.org.ok ? 'ok' : 'ng') : 'skip';
   // 点数: 正解 (しくみを見たら半分) + れんぞく正解 + 自己ベスト
   sess.streak = ok ? sess.streak + 1 : 0;
-  const gain = { base: ok ? (sess.hint ? PTS.hint : PTS.ok) : 0, streak: ok && sess.streak >= 2 ? Math.min(PTS.streakMax, PTS.streak * (sess.streak - 1)) : 0, pb: 0 };
+  const gain = { base: ok ? (sess.hint ? PTS.hint : PTS.ok) : 0, streak: ok && sess.streak >= 2 ? Math.min(PTS.streakMax, PTS.streak * (sess.streak - 1)) : 0, pb: 0, org: sess.org && sess.org.ok ? PTS.org : 0 };
   if (!state.fastest) state.fastest = {};
   const fk = missKey(p.type, p.level);
   if (ok && !sess.hint) { const prev = state.fastest[fk]; if (prev && item.ms < prev) gain.pb = PTS.pb; if (!prev || item.ms < prev) state.fastest[fk] = item.ms; item.prevFast = prev || null; }
-  item.pts = gain.base + gain.streak + gain.pb; item.streak = sess.streak; item.pb = !!gain.pb;
+  item.pts = gain.base + gain.streak + gain.pb + gain.org; item.streak = sess.streak; item.pb = !!gain.pb;
   sess.score += item.pts; sess.gain = gain;
   sess.items.push(item);
   const ts = state.typeStats[p.type] || (state.typeStats[p.type] = { n: 0, c: 0, hint: 0, review: 0 });
@@ -259,7 +260,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const app = () => document.getElementById('app');
 
 function header() {
-  const tab = (id, label) => `<button data-act="tab" data-v="${id}" aria-pressed="${(view === id || (id === 'home' && ['practice', 'result', 'lesson'].includes(view)))}">${label}</button>`;
+  const tab = (id, label) => `<button data-act="tab" data-v="${id}" aria-pressed="${(view === id || (id === 'home' && ['practice', 'result', 'lesson', 'speed', 'speedrun'].includes(view)))}">${label}</button>`;
   const tabs = PAGE === 'parent' ? tab('parent', 'きろく') + tab('inbox', 'フィードバック') + tab('changes', '改善の記録') + tab('home', 'お試し') + tab('mine', 'お試しの記録')
     : PAGE === 'child' || PAGE === 'trial' ? tab('home', 'れんしゅう') + tab('mine', 'じぶんの記録')
       : tab('home', 'れんしゅう') + tab('mine', 'じぶんの記録') + tab('parent', 'きろく (保護者)') + tab('inbox', 'フィードバック') + tab('changes', '改善の記録');
@@ -283,7 +284,7 @@ function medalSummary() {
 }
 function homeHTML() {
   const miss = Object.entries(state.mistakes).filter(([, n]) => n > 0).map(([k]) => missLabel(k));
-  let h = `<section class="hero grid-bg"><div><h1>きょうの れんしゅう</h1><p>やりたいところを、すきな順番で えらべます。1回 10問です。</p><p>「1→5」「1→6」は 1問ごとに少しずつむずかしくなる10問、「レベル○」は そのレベルだけの10問です。わからないときは「しくみを見る」で、図を見ながら考え方を1つずつ見られます。</p>${miss.length ? `<p>前にまちがえた問題も入ります: ${miss.slice(0, 3).join('、')}${miss.length > 3 ? ' ほか' : ''}</p>` : ''}</div><div class="hero-act">${medalSummary()}<button class="btn btn-main" data-act="start" data-v="auto">おまかせで はじめる</button><span class="sub">ぜんぶのステップから まぜて出します</span></div></section><div class="tracks">`;
+  let h = `<section class="hero grid-bg"><div><h1>きょうの れんしゅう</h1><p>やりたいところを、すきな順番で えらべます。1回 10問です。</p><p>「1→5」「1→6」は 1問ごとに少しずつむずかしくなる10問、「レベル○」は そのレベルだけの10問です。わからないときは「しくみを見る」で、図を見ながら考え方を1つずつ見られます。</p>${miss.length ? `<p>前にまちがえた問題も入ります: ${miss.slice(0, 3).join('、')}${miss.length > 3 ? ' ほか' : ''}</p>` : ''}</div><div class="hero-act">${streakHTML()}${medalSummary()}<button class="btn btn-main" data-act="start" data-v="auto">おまかせで はじめる</button><span class="sub">ぜんぶのステップから まぜて出します</span></div></section><section class="sp-entry"><div><h2>はやわざ 1分チャレンジ</h2><p class="sub">九九・あといくつ・単位のかんさん など。1分で何問とけるか、自己ベストに いどもう。</p></div><button class="btn btn-main" data-act="tab" data-v="speed">はやわざへ</button></section><div class="tracks">`;
   for (const t of Object.keys(TRACKS)) {
     const T = TRACKS[t];
     h += `<section class="track"><h2>${t}. ${T.name}</h2>`;
@@ -315,6 +316,7 @@ function gainHTML() {
   const parts = [`<span>${fmtSec(it.ms)}</span>`, `<span>+${it.pts}点</span>`];
   if (it.streak >= 2) parts.push(`<span class="hot">${it.streak}れんぞく正解 (+${sess.gain.streak})</span>`);
   if (it.pb) parts.push(`<span class="hot">自己ベスト！ ${fmtSec(it.prevFast)} → ${fmtSec(it.ms)} (+${PTS.pb})</span>`);
+  if (sess.gain && sess.gain.org) parts.push(`<span class="hot">せいり +${PTS.org}</span>`);
   if (it.review) parts.push(`<span class="hot">見直しボーナス +${PTS.review}</span>`);
   return `<div class="gain">${parts.join('')}</div>`;
 }
@@ -353,6 +355,12 @@ function practiceHTML() {
     if (sess.splitOpen) { const sp = p.split(); left += `<div class="splitbox"><div class="fb-title">分けて考える</div><div class="fig ex-scroll">${sp.fig}</div><div class="ex-step">${sp.text}</div></div>`; }
     else left += '<div class="fb-actions"><button class="btn btn-sub" data-act="split">分けて考える ヒント</button><span class="note" style="align-self:center">見ても 点はへりません</span></div>';
   }
+  const orgPending = p.org && !sess.org && sess.phase === 'answer';
+  if (orgPending) {
+    left += `<div class="orgbox"><div class="fb-title">まず せいり: どの式で もとめる？</div><div class="fig ex-scroll">${orgFig(p)}</div><p class="note">図の □ が もとめるもの。数を 入れる前に、式の形を えらぼう。</p><div class="choices">${p.org.choices.map((c) => `<button class="choice" data-act="org" data-v="${c.id}">${esc(c.html)}</button>`).join('')}</div><div class="fb-actions"><button class="btn btn-line sm" data-act="org" data-v="skip">とばして 答える</button></div></div>`;
+  } else if (p.org && sess.org && !sess.org.skip && sess.phase === 'answer') {
+    left += `<div class="feedback ${sess.org.ok ? 'ok' : 'ng'}" role="status"><div>${sess.org.ok ? `せいり せいかい！ <b>${esc(p.org.rule)}</b> (+${PTS.org}点は 正解したときに つきます)` : `おしい。<b>${esc(p.org.rule)}</b> なので、式は <b>${esc(p.org.right)}</b> です。`}${p.type === 'speed' ? '<br><small>単位を そろえてから 計算しよう。</small>' : ''}</div></div>`;
+  }
   if (sess.msg) left += `<div class="feedback ${sess.msg.kind}" role="status"><div class="fb-title">${sess.msg.title}</div>${sess.msg.body ? `<div>${sess.msg.body}</div>` : ''}</div>`;
   if (sess.phase === 'done') {
     const last = sess.idx >= sess.plan.length - 1;
@@ -363,13 +371,13 @@ function practiceHTML() {
       left += `<div class="feedback ng" role="status"><div class="fb-title">おしい。答えは</div><div class="fb-ans">${p.answerHTML}</div>${gainHTML()}<div class="note">右の「しくみ」で、考え方を1つずつ見てみよう。${sess.reviewed ? '' : `最後まで見ると 見直しボーナス +${PTS.review}点。`}</div><div class="fb-actions"><button class="btn btn-sub" data-act="more">同じ種類をもう1問</button><button class="btn btn-main" data-act="next">${nextLabel}</button></div></div>`;
     }
     left += flagHTML();
-  } else if (!p.choices) {
+  } else if (!p.choices && !orgPending) {
     left += `<div class="keypad" role="group" aria-label="数字キー">${['7', '8', '9', '⌫', '4', '5', '6', '/', '1', '2', '3', 'と', '0', '.', 'C', 'go'].map((k) => {
       if (k === 'go') return '<button class="key go" data-act="submit">答える</button>';
       const label = { '⌫': '1字けす', '/': '分数 /', 'と': '帯分数 と', C: '全部けす' }[k];
       return `<button class="key${label ? ' fn' : ''}" data-act="key" data-v="${k}"${label ? ` aria-label="${label}"` : ''}>${label || k}</button>`;
     }).join('')}</div>`;
-  } else {
+  } else if (!orgPending) {
     left += '<div class="fb-actions"><button class="btn btn-main" data-act="submit">答える</button></div>';
   }
   if (sess.phase === 'answer') left += '<div class="fb-actions"><button class="btn btn-line" data-act="explain">しくみを見る (ヒント)</button></div>';
@@ -399,7 +407,7 @@ function resultHTML() {
   const wrongTypes = [...new Set(wrong.map((x) => TYPE_NAMES[x.type] + (x.level ? ` (レベル${x.level})` : '')))];
   if (wrongTypes.length) h += `<p class="note">次の練習では、${wrongTypes.join('、')} を多めに出します。</p>`;
   h += sessionFbHTML();
-  h += '<div class="list">' + s.items.map((x) => `<div class="li"><span class="m ${x.ok ? 'ok' : 'ng'}">${x.ok ? '○' : '–'}</span><span class="qq">${x.level ? `<span class="lvchip">Lv${x.level}</span> ` : ''}${esc(x.q)}${x.extra ? ' <span class="pill">もう1問</span>' : ''}${x.hint ? ' <span class="pill">しくみ</span>' : ''}${x.split ? ' <span class="pill">分けて</span>' : ''}${x.pb ? ' <span class="pill hot">自己ベスト</span>' : ''}</span><span class="aa">${x.ok ? esc(x.answer) : `答え ${esc(x.answer)}<br>入力 ${esc(x.given)}`}</span><span class="tt">${fmtSec(x.ms)}<br><small>+${x.pts || 0}点</small></span></div>`).join('') + '</div>';
+  h += '<div class="list">' + s.items.map((x) => `<div class="li"><span class="m ${x.ok ? 'ok' : 'ng'}">${x.ok ? '○' : '–'}</span><span class="qq">${x.level ? `<span class="lvchip">Lv${x.level}</span> ` : ''}${esc(x.q)}${x.extra ? ' <span class="pill">もう1問</span>' : ''}${x.hint ? ' <span class="pill">しくみ</span>' : ''}${x.split ? ' <span class="pill">分けて</span>' : ''}${x.org === 'ok' ? ' <span class="pill">せいり○</span>' : ''}${x.pb ? ' <span class="pill hot">自己ベスト</span>' : ''}</span><span class="aa">${x.ok ? esc(x.answer) : `答え ${esc(x.answer)}<br>入力 ${esc(x.given)}`}</span><span class="tt">${fmtSec(x.ms)}<br><small>+${x.pts || 0}点</small></span></div>`).join('') + '</div>';
   h += `<div class="fb-actions">${wrong.length ? `<button class="btn btn-main" data-act="retry">まちがえた ${wrong.length}問に リベンジ</button>` : ''}${sess.mode !== 'retry' ? `<button class="btn ${wrong.length ? 'btn-sub' : 'btn-main'}" data-act="start" data-v="${sess.mode}"${sess.fixedLv ? ` data-lv="${sess.fixedLv}"` : ''}>もう1回 同じ練習</button>` : ''}<button class="btn btn-line" data-act="tab" data-v="mine">じぶんの記録を見る</button><button class="btn btn-line" data-act="tab" data-v="home">はじめの画面へ</button></div>${wrong.length ? '<p class="note">リベンジは、まちがえた問題と 同じ種類の問題です (数はかわります)。</p>' : ''}</section>`;
   return h;
 }
@@ -462,6 +470,7 @@ function mineHTML() {
   h += '</div></div>';
   // のびたところ
   const grow = ks.map((k) => ({ k, runs: courseRuns(k) })).filter((x) => x.runs.length >= 1);
+  h += `<div class="sec"><h2>はやわざ</h2>${speedTableHTML()}<div class="fb-actions"><button class="btn btn-sub" data-act="tab" data-v="speed">はやわざへ</button></div></div>`;
   h += '<div class="sec"><h2>のびたところ</h2>';
   if (!grow.length) h += '<p class="note">10問を最後まで答えると、ここに点数のうつりかわりが出ます。</p>';
   else h += '<div class="grow">' + grow.map(({ k, runs }) => {
@@ -502,7 +511,7 @@ function parentHTML() {
   const lastS = state.sessions[0];
   let h = `<section class="parent"><div><h1 style="font-size:1.6rem">きろく</h1><p class="store">保存先: この端末のブラウザ${dbStatus === 'on' ? '、claude.ai (同じアカウントなら別の端末でも記録が続きます)' : dbStatus === 'error' ? '。claude.ai への保存に失敗しました。この端末には保存されています' : dbStatus === 'checking' ? ' (claude.ai への接続を確認中)' : 'のみ。別の端末とは共有されないため、こまめに「記録をコピー」で送ってください'}</p></div>`;
   h += `<div class="tiles"><div class="tile"><div class="k">この7日間の問題数</div><div class="v">${week}</div></div><div class="tile"><div class="k">これまでの正答率</div><div class="v">${all.n ? Math.round(all.c / all.n * 100) + '%' : '–'}</div></div><div class="tile"><div class="k">これまでの問題数</div><div class="v">${all.n}</div></div><div class="tile"><div class="k">最後の練習</div><div class="v" style="font-size:1.2rem">${lastS ? fmtDate(lastS.endedAt) : '–'}</div></div></div>`;
-  h += `<div class="sec"><h2>ステップ</h2><p class="note">どのステップもすきな順番で選べます。点は、10問を最後まで答えたときの いちばんよい点です。</p><div class="tbl-wrap"><table><thead><tr><th>ステップ</th><th>内容</th><th>ステップ全体の10問</th><th>レベル別 (1〜5)</th></tr></thead><tbody>`;
+  h += `<div class="sec"><h2>ステップ</h2><p class="note">どのステップもすきな順番で選べます。点は、10問を最後まで答えたときの いちばんよい点です。</p><div class="tbl-wrap"><table><thead><tr><th>ステップ</th><th>内容</th><th>ステップ全体の10問</th><th>レベル別</th></tr></thead><tbody>`;
   for (const s of Object.keys(STAGES)) {
     const b = state.best[s];
     const lvs = STAGES[s].levels ? Object.keys(STAGES[s].levels).map((n) => bestText(`${s}:${n}`) || '–').join(' / ') : '';
@@ -517,7 +526,8 @@ function parentHTML() {
     rows.forEach(({ t, s }) => { const r = Math.round(s.c / s.n * 100); h += `<tr><td>${TYPE_NAMES[t]}</td><td>${stageOfType(t)}</td><td class="num">${s.n}</td><td><span class="bar${r < 70 ? ' low' : ''}"><i style="width:${r}%"></i></span>${r}%</td><td class="num">${s.hint}</td><td>${Object.keys(state.mistakes).some((k) => k.startsWith(t + ':')) ? '<span class="pill">はい</span>' : ''}</td></tr>`; });
     h += '</tbody></table></div>';
   }
-  h += '</div><div class="sec"><h2>最近の練習</h2>';
+  h += `</div><div class="sec"><h2>はやわざ (1分チャレンジ)</h2><p class="note">1分で正解した問題の数です。答えが合うと自動で次へ進みます。</p>${speedTableHTML()}</div>`;
+  h += '<div class="sec"><h2>最近の練習</h2>';
   if (!state.sessions.length) h += '<p class="note">まだ記録がありません。</p>';
   state.sessions.slice(0, 20).forEach((s) => {
     const mins = Math.max(1, Math.round((s.endedAt - s.startedAt) / 60000));
@@ -633,6 +643,7 @@ function mergeStates(list) {
   out.feedback = byId('feedback').sort((a, b) => a.at - b.at);
   const better = (a, b) => (!a ? b : !b ? a : ((b.medal || 0) * 1e6 + (b.score || 0) + b.c > (a.medal || 0) * 1e6 + (a.score || 0) + a.c ? b : a));
   out.best = {}; srcs.forEach((s) => Object.entries(s.best || {}).forEach(([k, v]) => { out.best[k] = better(out.best[k], v); }));
+  out.speed = {}; srcs.forEach((s) => Object.entries(s.speed || {}).forEach(([k, v]) => { const o = out.speed[k] || (out.speed[k] = { best: 0, runs: [] }); o.best = Math.max(o.best, v.best || 0); const have = new Set(o.runs.map((r) => r.at)); (v.runs || []).forEach((r) => { if (!have.has(r.at)) o.runs.push(r); }); o.runs.sort((a, b) => a.at - b.at); }));
   return out;
 }
 function parentSources() {
@@ -737,6 +748,106 @@ function lessonHTML() {
   const L = LESSONS[lesson.id]; const fs = lesson.frames; const f = fs[lesson.frame];
   return `<section class="lesson"><div class="lesson-head"><h1>${L.title}</h1><button class="btn btn-line" data-act="lback">${lesson.back === 'practice' ? '問題にもどる' : 'はじめの画面へ'}</button></div><div class="explain"><div class="ex-nav"><button class="btn btn-line" data-act="lprev" ${lesson.frame === 0 ? 'disabled' : ''}>まえ</button><button class="btn btn-sub" data-act="lnext" ${lesson.frame >= fs.length - 1 ? 'disabled' : ''}>つぎ</button><span class="count">${lesson.frame + 1} / ${fs.length}</span></div><div class="fig ex-scroll">${f.fig}</div><div class="ex-step">${f.text}</div>${fbFrameHTML(lessonFbKey())}</div></section>`;
 }
+
+// ===== はやわざ (1分チャレンジ) =====
+// 1分で 何問 正解できるか。答えが合った しゅんかんに 次へ進む (答えるボタンは いらない)
+let sp = null; // { key, phase: count|run|end, t0, end, q, input, c, miss:[], combo, maxCombo, hiddenAt, flash }
+let spTimer = null;
+function speedRec(k) { return (state.speed || {})[k] || { best: 0, runs: [] }; }
+const starsHTML = (n) => `<span class="stars" aria-label="ほし ${n}">${'★'.repeat(n)}<i>${'★'.repeat(3 - n)}</i></span>`;
+function speedMenuHTML() {
+  let h = `<section class="sp-menu"><div class="hero grid-bg"><div><h1>はやわざ 1分チャレンジ</h1><p>1分間で 何問 とけるかな。答えが合うと すぐ次の問題に進みます。わからないときは「パス」。</p><p>同じ はやわざを くり返すと、頭の中で計算する はやさが のびていきます。</p></div></div><div class="sp-grid">`;
+  for (const [k, d] of Object.entries(SPEED_DRILLS)) {
+    const r = speedRec(k); const last = r.runs.slice(-5).map((x) => x.c);
+    h += `<button class="sp-card" data-act="spstart" data-v="${k}"><span class="nm">${d.name}</span><span class="sub">${d.sub}</span><span class="bst">${r.best ? `${starsHTML(speedStars(k, r.best))} ベスト <b>${r.best}</b>問` : '<span class="sub">まだ</span>'}</span>${last.length > 1 ? `<span class="sub">さいきん ${last.join('・')}</span>` : ''}<span class="sub">★ ${d.stars.join(' / ')}問</span></button>`;
+  }
+  return h + '</div><div class="fb-actions"><button class="btn btn-line" data-act="tab" data-v="home">もどる</button></div></section>';
+}
+function spNext() { let g; do { g = SPEED_DRILLS[sp.key].gen(); } while (sp.q && g.q === sp.q.q); sp.q = g; sp.input = ''; }
+function spLeft() { return Math.max(0, sp.end - (sp.hiddenAt || Date.now())); }
+function speedStart(key) {
+  clearInterval(spTimer);
+  sp = { key, phase: 'count', t0: Date.now(), q: null, input: '', c: 0, miss: [], combo: 0, maxCombo: 0 };
+  view = 'speedrun'; render(); window.scrollTo(0, 0);
+  spTimer = setInterval(spTick, 100);
+}
+function spTick() {
+  if (!sp || view !== 'speedrun') { clearInterval(spTimer); return; }
+  if (sp.hiddenAt) return;
+  if (sp.phase === 'count') {
+    const n = 3 - Math.floor((Date.now() - sp.t0) / 1000);
+    if (n <= 0) { sp.phase = 'run'; sp.end = Date.now() + SPEED_SEC * 1000; spNext(); render(); return; }
+    const el = document.getElementById('sp-count'); if (el && el.textContent !== String(n)) el.textContent = n;
+    return;
+  }
+  if (sp.phase !== 'run') return;
+  const left = spLeft();
+  const t = document.getElementById('sp-time'); if (t) t.textContent = Math.ceil(left / 1000);
+  const bar = document.getElementById('sp-bar'); if (bar) bar.style.width = `${left / (SPEED_SEC * 10)}%`;
+  if (left <= 0) speedEnd();
+}
+function speedEnd() {
+  clearInterval(spTimer); sp.phase = 'end';
+  const rec = speedRec(sp.key); const prev = rec.best;
+  const run = { at: Date.now(), c: sp.c, miss: sp.miss.length, combo: sp.maxCombo };
+  if (!state.speed) state.speed = {};
+  state.speed[sp.key] = { best: Math.max(prev, sp.c), runs: [...rec.runs, run].slice(-40) };
+  sp.prevBest = prev; sp.newBest = sp.c > prev && sp.c > 0;
+  state.xp = totalXP() + sp.c * 5; state.updatedAt = Date.now(); saveLocal(); saveRemote();
+  render();
+}
+function spKey(k) {
+  if (!sp || sp.phase !== 'run') return;
+  if (k === '⌫') sp.input = sp.input.slice(0, -1);
+  else if (k === 'C') sp.input = '';
+  else if (k === '.') { if (/^\d+$/.test(sp.input)) sp.input += '.'; else if (!sp.input) sp.input = '0.'; }
+  else if (/^\d$/.test(k)) { if (sp.input.length < 8) sp.input += k; }
+  else if (k === 'pass' || k === 'go') {
+    if (k === 'go' && !sp.input) return;
+    if (k === 'go' && speedOk(sp.input, sp.q.a)) { spRight(); return; }
+    sp.miss.push({ q: sp.q.q, a: sp.q.a, given: sp.input }); sp.combo = 0; sp.flash = 'ng'; spNext(); render(); return;
+  }
+  if (speedOk(sp.input, sp.q.a)) { spRight(); return; }
+  sp.flash = null; render();
+}
+function spRight() { sp.c++; sp.combo++; sp.maxCombo = Math.max(sp.maxCombo, sp.combo); sp.flash = 'ok'; spNext(); render(); }
+function speedRunHTML() {
+  const d = SPEED_DRILLS[sp.key];
+  if (sp.phase === 'count') return `<section class="sp-run"><div class="sp-head"><b>${d.name}</b></div><div class="sp-countdown"><span class="sub">よーい</span><span id="sp-count">3</span></div><div class="fb-actions"><button class="btn btn-line" data-act="spquit">やめる</button></div></section>`;
+  if (sp.phase === 'end') {
+    const st = speedStars(sp.key, sp.c); const nextT = d.stars.find((t) => sp.c < t);
+    let h = `<section class="sp-run"><div class="sp-result"><div class="sub">${d.name} 1分チャレンジ</div><div class="big"><b>${sp.c}</b>問 正解</div>${starsHTML(st)}${sp.newBest ? `<div class="hot">自己ベスト こうしん！ ${sp.prevBest ? `(${sp.prevBest} → ${sp.c})` : ''}</div>` : sp.prevBest ? `<div class="sub">自己ベスト ${sp.prevBest}問</div>` : ''}<div class="sub">いちばん長い れんぞく正解 ${sp.maxCombo}問${nextT ? `・次の ★ まで あと ${nextT - sp.c}問` : '・★3 たっせい！'}・+${sp.c * 5}点</div></div>`;
+    if (sp.miss.length) h += `<div class="sec"><h2>まちがえた・パスした問題</h2><div class="list">${sp.miss.map((m) => `<div class="li"><span class="m ng">–</span><span class="qq">${esc(m.q.includes('□') ? m.q : m.q + ' =')}</span><span class="aa">答え ${esc(m.a)}${m.given ? `<br>入力 ${esc(m.given)}` : ''}</span></div>`).join('')}</div></div>`;
+    return h + `<div class="fb-actions"><button class="btn btn-main" data-act="spstart" data-v="${sp.key}">もう1回</button><button class="btn btn-sub" data-act="tab" data-v="speed">ほかの はやわざ</button><button class="btn btn-line" data-act="tab" data-v="home">はじめの画面へ</button></div></section>`;
+  }
+  const left = spLeft();
+  const qh = sp.q.q.includes('□') ? esc(sp.q.q).replace('□', `<span class="sp-in">${esc(sp.input) || '&nbsp;'}</span>`) : `${esc(sp.q.q)} = <span class="sp-in">${esc(sp.input) || '&nbsp;'}</span>`;
+  return `<section class="sp-run"><div class="sp-head"><b>${d.name}</b><span>のこり <b id="sp-time">${Math.ceil(left / 1000)}</b>秒</span><span>正解 <b>${sp.c}</b></span>${sp.combo >= 3 ? `<span class="hot">${sp.combo}れんぞく</span>` : ''}<button class="btn btn-line sm" data-act="spquit">やめる</button></div><div class="sp-timebar"><i id="sp-bar" style="width:${left / (SPEED_SEC * 10)}%"></i></div><div class="sp-q ${sp.flash || ''}">${qh}</div><div class="keypad sp-keys" role="group" aria-label="数字キー">${['7', '8', '9', '⌫', '4', '5', '6', 'C', '1', '2', '3', 'pass', '0', '.', 'go'].map((k) => {
+    if (k === 'go') return '<button class="key go wide" data-act="skey" data-v="go">答える</button>';
+    const label = { '⌫': '1字けす', C: '全部けす', pass: 'パス' }[k];
+    return `<button class="key${label ? ' fn' : ''}" data-act="skey" data-v="${k}">${label || k}</button>`;
+  }).join('')}</div><p class="note">答えが合うと 自動で次へ進みます。</p></section>`;
+}
+// れんしゅうした日 (10問 と はやわざ)
+function dayKey(t) { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
+function practiceDays() {
+  const s = new Set();
+  state.sessions.forEach((x) => { if (x.n > 0) s.add(dayKey(x.endedAt)); });
+  Object.values(state.speed || {}).forEach((r) => (r.runs || []).forEach((x) => s.add(dayKey(x.at))));
+  return s;
+}
+function speedTableHTML() {
+  const rows = Object.entries(SPEED_DRILLS).map(([k, d]) => ({ k, d, r: speedRec(k) })).filter((x) => x.r.runs.length);
+  if (!rows.length) return '<p class="note">まだ記録がありません。</p>';
+  return `<div class="tbl-wrap"><table><thead><tr><th>はやわざ</th><th>ベスト</th><th>さいきんの5回</th><th>回数</th><th>さいご</th></tr></thead><tbody>${rows.map(({ k, d, r }) => `<tr><td>${d.name}</td><td>${starsHTML(speedStars(k, r.best))} ${r.best}問</td><td>${r.runs.slice(-5).map((x) => x.c).join('・')}</td><td class="num">${r.runs.length}</td><td>${fmtDate(r.runs[r.runs.length - 1].at)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function streakHTML() {
+  const days = practiceDays(); const now = Date.now();
+  let streak = 0; let i = days.has(dayKey(now)) ? 0 : 1;
+  while (days.has(dayKey(now - i * 864e5))) { streak++; i++; }
+  let dots = ''; for (let k = 13; k >= 0; k--) { const t = now - k * 864e5; const dd = new Date(t); dots += `<i class="${days.has(dayKey(t)) ? 'on' : ''}${k === 0 ? ' today' : ''}" title="${dd.getMonth() + 1}/${dd.getDate()}"></i>`; }
+  return `<div class="streak"><span class="lb">れんぞく</span><b>${streak}</b>日${days.has(dayKey(now)) ? '' : streak ? ' <small>(きょうも やると のびる)</small>' : ''}<span class="days" aria-label="この2週間で れんしゅうした日">${dots}</span></div>`;
+}
 function render() {
   const el = app(); if (!el) return;
   let body = '';
@@ -747,6 +858,8 @@ function render() {
   else if (view === 'mine') body = mineHTML();
   else if (view === 'inbox') body = inboxHTML();
   else if (view === 'changes') body = changesHTML();
+  else if (view === 'speed') body = speedMenuHTML();
+  else if (view === 'speedrun') body = speedRunHTML();
   else body = parentHTML();
   el.innerHTML = `<div class="wrap">${header()}${body}${footer()}</div>`;
   if (view === 'practice' && sess.sideTab === 'memo') attachMemo();
@@ -819,13 +932,17 @@ function typeKey(k) {
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, v = b.dataset.v;
-  if (a === 'tab') { if (view === 'practice' && sess && sess.phase) { finishSession(true); } if (PAGE === 'parent') setTrial(['home', 'mine'].includes(v)); view = v; confirmReset = false; copyState = null; render(); window.scrollTo(0, 0); }
+  if (a === 'tab') { if (view === 'practice' && sess && sess.phase) { finishSession(true); } if (view === 'speedrun') { clearInterval(spTimer); } if (PAGE === 'parent') setTrial(['home', 'mine'].includes(v)); view = v; confirmReset = false; copyState = null; render(); window.scrollTo(0, 0); }
   else if (a === 'lesson') { lesson = { id: v, frame: 0, back: view === 'practice' ? 'practice' : 'home', frames: LESSONS[v].frames(), opened: Date.now() }; view = 'lesson'; render(); window.scrollTo(0, 0); }
   else if (a === 'lprev') { lesson.frame = Math.max(0, lesson.frame - 1); render(); }
   else if (a === 'lnext') { lesson.frame = Math.min(lesson.frames.length - 1, lesson.frame + 1); render(); }
   else if (a === 'lback') { view = lesson.back === 'practice' && sess ? 'practice' : 'home'; lesson = null; render(); window.scrollTo(0, 0); }
   else if (a === 'start') { startSession(v, b.dataset.lv); window.scrollTo(0, 0); }
   else if (a === 'key') typeKey(v);
+  else if (a === 'spstart') speedStart(v);
+  else if (a === 'skey') spKey(v);
+  else if (a === 'org') { if (sess && sess.problem && sess.problem.org && !sess.org) { sess.org = v === 'skip' ? { skip: true } : { pick: v, ok: v === sess.problem.org.ans }; render(); } }
+  else if (a === 'spquit') { clearInterval(spTimer); sp = null; view = 'speed'; render(); }
   else if (a === 'slot') { if (sess.phase === 'answer') { sess.active = +v; render(); } }
   else if (a === 'choose') { sess.choice = v; sess.msg = null; render(); }
   else if (a === 'submit') submit();
@@ -876,12 +993,17 @@ document.addEventListener('click', (e) => {
       const local = parentSources().local; if (local) { const f = freshState(); f.sessions = local.sessions || []; f.feedback = local.feedback || []; f.deviceId = local.deviceId; f.xp = local.xp; f.updatedAt = Date.now(); try { localStorage.setItem(CHILD_KEY, JSON.stringify(f)); } catch (e) { /* 保存できない */ } }
       state = parentState(); confirmReset = false; render(); return;
     }
-    const keep = state.sessions; const fb = state.feedback; const f = state.finger; const dev = state.deviceId; const xp = state.xp; state = freshState(); state.sessions = keep; state.feedback = fb; state.finger = f; state.deviceId = dev; state.xp = xp; state.updatedAt = Date.now(); saveLocal(); saveRemote(); confirmReset = false; render(); }
+    const keep = state.sessions; const fb = state.feedback; const f = state.finger; const dev = state.deviceId; const xp = state.xp; const spd = state.speed; state = freshState(); state.sessions = keep; state.feedback = fb; state.finger = f; state.deviceId = dev; state.xp = xp; state.speed = spd || {}; state.updatedAt = Date.now(); saveLocal(); saveRemote(); confirmReset = false; render(); }
 });
 document.addEventListener('keydown', (e) => {
+  if (view === 'speedrun' && sp && sp.phase === 'run') {
+    if (e.key === 'Enter') { spKey('go'); e.preventDefault(); } else if (e.key === 'Backspace') { spKey('⌫'); e.preventDefault(); } else if (/^[0-9.]$/.test(e.key)) spKey(e.key);
+    return;
+  }
   if (view !== 'practice' || !sess) return;
   if (e.key === 'Enter' && e.target.closest && e.target.closest('button')) return;
   if (sess.phase === 'done' && e.key === 'Enter') { nextProblem(); return; }
+  if (sess.problem.org && !sess.org) return;
   if (e.key === 'Enter') { submit(); e.preventDefault(); return; }
   if (e.key === 'Backspace') { typeKey('⌫'); e.preventDefault(); return; }
   if (/^[0-9./]$/.test(e.key)) { typeKey(e.key); return; }
@@ -889,6 +1011,11 @@ document.addEventListener('keydown', (e) => {
 });
 
 // 時間: 画面がかくれている間 (ほかのアプリ・スリープ) は数えない
+document.addEventListener('visibilitychange', () => {
+  if (!sp || sp.phase !== 'run') return;
+  if (document.hidden) sp.hiddenAt = Date.now();
+  else if (sp.hiddenAt) { sp.end += Date.now() - sp.hiddenAt; sp.hiddenAt = null; }
+});
 document.addEventListener('visibilitychange', () => {
   if (!sess || sess.phase !== 'answer') return;
   if (document.hidden) sess.hiddenAt = Date.now();

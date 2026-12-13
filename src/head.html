@@ -242,6 +242,29 @@ table.mx td, table.mx th { text-align: center; }
 .clog summary { cursor: pointer; display: flex; gap: 10px; flex-wrap: wrap; }
 .clog summary span { color: var(--ink-2); }
 .clog ul { margin: 8px 0 0; padding-left: 1.2em; }
+/* はやわざ */
+.sp-entry{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:16px 0;padding:16px 20px;border:2px solid var(--board);border-radius:var(--r);background:var(--board-soft)}
+.sp-entry h2{margin:0 0 4px;font-family:var(--f-display);font-size:1.3rem}.sp-entry p{margin:0}
+.sp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin:16px 0}
+.sp-card{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px 16px;border:1px solid var(--rule);border-radius:var(--r);background:var(--sheet);color:var(--ink);font:inherit;cursor:pointer;min-height:44px}
+.sp-card .nm{font-family:var(--f-display);font-weight:700;font-size:1.15rem}.sp-card .sub,.sp-run .sub{color:var(--ink-2);font-size:.9rem}
+.stars{color:#e0a100;letter-spacing:1px}.stars i{font-style:normal;color:var(--rule)}
+.sp-run{max-width:640px;margin:0 auto}
+.sp-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:8px 0}.sp-head .btn{margin-left:auto}
+.sp-head .hot,.sp-result .hot{color:var(--mark);font-weight:700}
+.sp-timebar{height:10px;border-radius:5px;background:var(--rule);overflow:hidden}.sp-timebar i{display:block;height:100%;background:var(--board);transition:width .1s linear}
+.sp-q{margin:18px 0;padding:22px 16px;text-align:center;font-family:var(--f-mono);font-size:2.6rem;border-radius:var(--r);background:var(--sheet);border:2px solid var(--rule)}
+.sp-q.ok{animation:spok .35s}.sp-q.ng{animation:spng .35s}
+@keyframes spok{from{border-color:var(--board);background:var(--board-soft)}}
+@keyframes spng{from{border-color:var(--mark)}}
+.sp-in{display:inline-block;min-width:2.2em;padding:0 .2em;border-bottom:3px solid var(--board);color:var(--board)}
+.sp-keys .key.wide{grid-column:span 2}
+.sp-countdown{display:flex;flex-direction:column;align-items:center;margin:48px 0}.sp-countdown #sp-count{font-family:var(--f-display);font-size:6rem;color:var(--board)}
+.sp-result{text-align:center;margin:24px 0}.sp-result .big{font-family:var(--f-display);font-size:1.4rem}.sp-result .big b{font-size:3.6rem;color:var(--board)}.sp-result .stars{font-size:2rem}
+.streak{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.streak b{font-size:1.4rem;color:var(--board)}.streak .lb{color:var(--ink-2);font-size:.85rem}
+.streak .days{display:inline-flex;gap:3px;margin-left:6px}.streak .days i{width:10px;height:10px;border-radius:50%;background:var(--rule)}.streak .days i.on{background:var(--board)}.streak .days i.today{outline:2px solid var(--ink-2);outline-offset:1px}
+.orgbox{margin:12px 0;padding:12px 14px;border:2px solid var(--sea-ink);border-radius:var(--r);background:var(--sea)}
+.orgbox .fig{margin:6px 0}.orgbox .choice{font-family:var(--f-mono)}
 .splitbox{margin:12px 0;padding:12px 14px;border:2px dashed var(--board);border-radius:var(--r);background:var(--board-soft)}
 .splitbox .fig{margin:6px 0}
 .trialbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 14px; padding: 10px 14px; border-radius: var(--r); background: var(--hl); border: 1px dashed var(--warn); font-size: .88rem; }
