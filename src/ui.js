@@ -27,12 +27,13 @@ function nextMedalText(items) {
 function allCourses() { const ks = []; for (const st of Object.keys(STAGES)) { ks.push(st); if (STAGES[st].levels) Object.keys(STAGES[st].levels).forEach((n) => ks.push(`${st}:${n}`)); } return ks; }
 const elapsed = () => (sess.hiddenAt ? sess.hiddenAt : Date.now()) - sess.t0;
 function freshState() {
-  return { v: 2, updatedAt: 0, unlocked: { A1: true, B1: true }, best: {}, mistakes: {}, typeStats: {}, fastest: {}, sessions: [], feedback: [] };
+  return { v: 3, updatedAt: 0, unlocked: { A1: true, B1: true }, best: {}, mistakes: {}, typeStats: {}, fastest: {}, sessions: [], feedback: [] };
 }
 // v1 (A1=整数・小数, A2=分数, A3=まぜた計算) → v2 (A1=整数, A2=小数, A3=分数, A4=まぜた計算)
 function migrate(s) {
   if (!s || typeof s !== 'object') return null;
-  if (s.v === 2) return s;
+  if (s.v === 3) return s;
+  if (s.v === 2) return migrate3(s);
   if (s.v !== 1) return null;
   const u = s.unlocked || {};
   const unlocked = { A1: true, A2: !!u.A2, A3: !!u.A2, A4: !!u.A3, B1: true, B2: !!u.B2, B3: !!u.B3, B4: !!u.B4 };
@@ -43,7 +44,16 @@ function migrate(s) {
   const sessions = (s.sessions || []).map((x) => Object.assign({}, x, { mode: modeMap[x.mode] || x.mode }));
   const out = Object.assign({}, s, { v: 2, unlocked, mistakes, best: {}, sessions });
   delete out.recent;
-  return out;
+  return migrate3(out);
+}
+// v2 → v3 (v1.9.2): A1 に「3けた×1けた、4けた÷1けた」をレベル4として足したので、もとの レベル4・5 を 5・6 にずらす
+function migrate3(s) {
+  const A1T = ['int_add', 'int_sub', 'int_mul', 'int_div', 'mental'];
+  const up = (lv) => (lv === 4 || lv === 5 ? lv + 1 : lv);
+  const best = {}; for (const [k, v] of Object.entries(s.best || {})) { const m = k.match(/^A1:(\d)$/); best[m ? `A1:${up(+m[1])}` : k] = v; }
+  const remap = (obj) => { const o = {}; for (const [k, v] of Object.entries(obj || {})) { const [t, lv] = k.split(':'); o[A1T.includes(t) && lv ? `${t}:${up(+lv)}` : k] = v; } return o; };
+  const sessions = (s.sessions || []).map((x) => Object.assign({}, x, x.mode === 'A1' && x.lv ? { lv: up(+x.lv) } : {}, { items: (x.items || []).map((it) => (A1T.includes(it.type) && it.level ? Object.assign({}, it, { level: up(+it.level) }) : it)) }));
+  return Object.assign({}, s, { v: 3, best, mistakes: remap(s.mistakes), fastest: remap(s.fastest), sessions });
 }
 function loadLocal() {
   try { const s = migrate(JSON.parse(localStorage.getItem(LS_KEY))); if (s) return Object.assign(freshState(), s); } catch (e) { /* 読めないときは新しく始める */ }
@@ -105,7 +115,7 @@ function planSession(mode, fixedLv) {
   const plan = [];
   for (let i = 0; i < SESSION_LEN; i++) {
     const st = mode === 'auto' ? pick(allowed) : mode;
-    const level = STAGES[st].levels ? (fixedLv || LEVEL_RAMP[i]) : null;
+    const level = STAGES[st].levels ? (fixedLv || rampOf(st)[i]) : null;
     plan.push({ type: pick(levelTypes(st, level)), level });
   }
   // 前にまちがえた種類を、同じレベルの位置に入れる (最大3問)
@@ -143,7 +153,7 @@ function nextProblem(first) {
   sess.phase = 'answer'; // answer | done
   sess.result = null;
   sess.t0 = Date.now();
-  sess.hint = false; sess.frame = 0; sess.sideTab = 'memo'; sess.frames = null; sess.reviewed = false; sess.hiddenAt = null;
+  sess.hint = false; sess.splitOpen = false; sess.frame = 0; sess.sideTab = 'memo'; sess.frames = null; sess.reviewed = false; sess.hiddenAt = null;
   sess.msg = null;
   render();
   if (memo) memo.clear();
@@ -158,6 +168,7 @@ function recordAnswer(ok, givenText) {
   const p = sess.problem;
   const extra = !!sess.plan[sess.idx].extra;
   const item = { type: p.type, stage: p.stage, level: p.level, q: p.text, given: givenText, answer: p.answerText, ok, hint: sess.hint, ms: elapsed(), extra };
+  if (sess.splitOpen) item.split = true;
   // 点数: 正解 (しくみを見たら半分) + れんぞく正解 + 自己ベスト
   sess.streak = ok ? sess.streak + 1 : 0;
   const gain = { base: ok ? (sess.hint ? PTS.hint : PTS.ok) : 0, streak: ok && sess.streak >= 2 ? Math.min(PTS.streakMax, PTS.streak * (sess.streak - 1)) : 0, pb: 0 };
@@ -207,7 +218,7 @@ function oneMore() {
 }
 // 練習の名前と、いちばんよい点を記録するキー
 const sessKey = (mode, lv) => (lv ? `${mode}:${lv}` : mode);
-function sessLabel(mode, lv) { if (mode === 'auto') return 'おまかせ'; if (mode === 'retry') return 'まちがえた問題に リベンジ'; return `${mode} ${STAGES[mode] ? STAGES[mode].name : ''}${lv ? ` レベル${lv}` : STAGES[mode] && STAGES[mode].levels ? ' (レベル1→5)' : ''}`; }
+function sessLabel(mode, lv) { if (mode === 'auto') return 'おまかせ'; if (mode === 'retry') return 'まちがえた問題に リベンジ'; return `${mode} ${STAGES[mode] ? STAGES[mode].name : ''}${lv ? ` レベル${lv}` : STAGES[mode] && STAGES[mode].levels ? ` (レベル1→${maxLevel(mode)})` : ''}`; }
 // ステップをえらんだ10問を全部答えたときだけ、いちばんよい点を記録する
 function judgeStage() {
   sess.records = [];
@@ -272,7 +283,7 @@ function medalSummary() {
 }
 function homeHTML() {
   const miss = Object.entries(state.mistakes).filter(([, n]) => n > 0).map(([k]) => missLabel(k));
-  let h = `<section class="hero grid-bg"><div><h1>きょうの れんしゅう</h1><p>やりたいところを、すきな順番で えらべます。1回 10問です。</p><p>「1→5」は 1問ごとに少しずつむずかしくなる10問、「レベル○」は そのレベルだけの10問です。わからないときは「しくみを見る」で、図を見ながら考え方を1つずつ見られます。</p>${miss.length ? `<p>前にまちがえた問題も入ります: ${miss.slice(0, 3).join('、')}${miss.length > 3 ? ' ほか' : ''}</p>` : ''}</div><div class="hero-act">${medalSummary()}<button class="btn btn-main" data-act="start" data-v="auto">おまかせで はじめる</button><span class="sub">ぜんぶのステップから まぜて出します</span></div></section><div class="tracks">`;
+  let h = `<section class="hero grid-bg"><div><h1>きょうの れんしゅう</h1><p>やりたいところを、すきな順番で えらべます。1回 10問です。</p><p>「1→5」「1→6」は 1問ごとに少しずつむずかしくなる10問、「レベル○」は そのレベルだけの10問です。わからないときは「しくみを見る」で、図を見ながら考え方を1つずつ見られます。</p>${miss.length ? `<p>前にまちがえた問題も入ります: ${miss.slice(0, 3).join('、')}${miss.length > 3 ? ' ほか' : ''}</p>` : ''}</div><div class="hero-act">${medalSummary()}<button class="btn btn-main" data-act="start" data-v="auto">おまかせで はじめる</button><span class="sub">ぜんぶのステップから まぜて出します</span></div></section><div class="tracks">`;
   for (const t of Object.keys(TRACKS)) {
     const T = TRACKS[t];
     h += `<section class="track"><h2>${t}. ${T.name}</h2>`;
@@ -281,7 +292,7 @@ function homeHTML() {
       let body, acts;
       if (St.levels) {
         body = `<ol class="lvls">${Object.entries(St.levels).map(([n, l]) => `<li><button class="lvbtn" data-act="start" data-v="${s}" data-lv="${n}"><span class="lvn">レベル${n}</span><span class="lvt">${l.name}</span>${bestText(`${s}:${n}`) ? `<span class="best">${bestText(`${s}:${n}`)}</span>` : ''}</button></li>`).join('')}</ol>`;
-        acts = `<button class="btn btn-sub" data-act="start" data-v="${s}">1→5 で10問</button>${bestText(s) ? `<span class="best">いちばんよい点 ${bestText(s)}</span>` : ''}`;
+        acts = `<button class="btn btn-sub" data-act="start" data-v="${s}">1→${maxLevel(s)} で10問</button>${bestText(s) ? `<span class="best">いちばんよい点 ${bestText(s)}</span>` : ''}`;
       } else {
         body = `<div class="sub">${[...new Set(St.types)].map((x) => TYPE_NAMES[x]).join('・')}</div>`;
         acts = `<button class="btn btn-sub" data-act="start" data-v="${s}">これをやる</button>${Object.entries(LESSONS).filter(([, L]) => L.stage === s).map(([id, L]) => `<button class="btn btn-line" data-act="lesson" data-v="${id}">${L.title} (読みもの)</button>`).join('')}${bestText(s) ? `<span class="best">いちばんよい点 ${bestText(s)}</span>` : ''}`;
@@ -321,9 +332,9 @@ function practiceHTML() {
   });
   dots += '</span>';
   let left = `<div class="pbar">${dots}<span class="count">${isExtra ? 'もう1問 (同じレベル)' : `${doneMain + 1} / ${main} 問目`}</span><span class="clock">${sess.phase === 'done' ? `<span>この問題 <b>${fmtSec((sess.items[sess.items.length - 1] || { ms: 0 }).ms)}</b></span><span>ここまでの合計 <b>${fmtSec(sess.items.reduce((a, x) => a + x.ms, 0))}</b></span>` : '<span>時間は、答えたあとに出ます</span>'}<span>点数 <b>${sess.score}</b></span></span><button class="btn btn-line" data-act="quit" style="padding:8px 14px;font-size:.9rem">やめる</button></div>`;
-  if (sess.idx === 0 && p.level) left += `<p class="pnote">${sess.fixedLv ? `レベル${sess.fixedLv} の問題を 10問 やります。` : '1問ごとに少しずつ むずかしくなります (レベル1 → 5)。'}</p>`;
+  if (sess.idx === 0 && p.level) left += `<p class="pnote">${sess.fixedLv ? `レベル${sess.fixedLv} の問題を 10問 やります。` : `1問ごとに少しずつ むずかしくなります (レベル1 → ${maxLevel(p.stage)})。`}</p>`;
   const lvInfo = p.level ? STAGES[p.stage].levels[p.level] : null;
-  left += `<div class="qcard"><div class="qmeta"><span class="code">${p.stage}</span>${p.level ? `<span class="lvchip">レベル ${p.level} / 5</span>` : ''}<span>${TYPE_NAMES[p.type]}</span>${lvInfo ? `<span class="lvname">${lvInfo.name}</span>` : ''}</div>`;
+  left += `<div class="qcard"><div class="qmeta"><span class="code">${p.stage}</span>${p.level ? `<span class="lvchip">レベル ${p.level} / ${maxLevel(p.stage)}</span>` : ''}<span>${TYPE_NAMES[p.type]}</span>${lvInfo ? `<span class="lvname">${lvInfo.name}</span>` : ''}</div>`;
   if (p.lead) left += `<div class="lead">${p.lead}</div>`;
   left += `<div class="q">${p.html}</div>`;
   if (p.note) left += `<div class="qnote">${p.note}</div>`;
@@ -338,6 +349,10 @@ function practiceHTML() {
   }
   if (sess.phase === 'done' && sess.result) left += '<svg class="maru" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="50"/></svg>';
   left += '</div>';
+  if (p.split && (sess.splitOpen || sess.phase === 'answer')) {
+    if (sess.splitOpen) { const sp = p.split(); left += `<div class="splitbox"><div class="fb-title">分けて考える</div><div class="fig ex-scroll">${sp.fig}</div><div class="ex-step">${sp.text}</div></div>`; }
+    else left += '<div class="fb-actions"><button class="btn btn-sub" data-act="split">分けて考える ヒント</button><span class="note" style="align-self:center">見ても 点はへりません</span></div>';
+  }
   if (sess.msg) left += `<div class="feedback ${sess.msg.kind}" role="status"><div class="fb-title">${sess.msg.title}</div>${sess.msg.body ? `<div>${sess.msg.body}</div>` : ''}</div>`;
   if (sess.phase === 'done') {
     const last = sess.idx >= sess.plan.length - 1;
@@ -384,7 +399,7 @@ function resultHTML() {
   const wrongTypes = [...new Set(wrong.map((x) => TYPE_NAMES[x.type] + (x.level ? ` (レベル${x.level})` : '')))];
   if (wrongTypes.length) h += `<p class="note">次の練習では、${wrongTypes.join('、')} を多めに出します。</p>`;
   h += sessionFbHTML();
-  h += '<div class="list">' + s.items.map((x) => `<div class="li"><span class="m ${x.ok ? 'ok' : 'ng'}">${x.ok ? '○' : '–'}</span><span class="qq">${x.level ? `<span class="lvchip">Lv${x.level}</span> ` : ''}${esc(x.q)}${x.extra ? ' <span class="pill">もう1問</span>' : ''}${x.hint ? ' <span class="pill">しくみ</span>' : ''}${x.pb ? ' <span class="pill hot">自己ベスト</span>' : ''}</span><span class="aa">${x.ok ? esc(x.answer) : `答え ${esc(x.answer)}<br>入力 ${esc(x.given)}`}</span><span class="tt">${fmtSec(x.ms)}<br><small>+${x.pts || 0}点</small></span></div>`).join('') + '</div>';
+  h += '<div class="list">' + s.items.map((x) => `<div class="li"><span class="m ${x.ok ? 'ok' : 'ng'}">${x.ok ? '○' : '–'}</span><span class="qq">${x.level ? `<span class="lvchip">Lv${x.level}</span> ` : ''}${esc(x.q)}${x.extra ? ' <span class="pill">もう1問</span>' : ''}${x.hint ? ' <span class="pill">しくみ</span>' : ''}${x.split ? ' <span class="pill">分けて</span>' : ''}${x.pb ? ' <span class="pill hot">自己ベスト</span>' : ''}</span><span class="aa">${x.ok ? esc(x.answer) : `答え ${esc(x.answer)}<br>入力 ${esc(x.given)}`}</span><span class="tt">${fmtSec(x.ms)}<br><small>+${x.pts || 0}点</small></span></div>`).join('') + '</div>';
   h += `<div class="fb-actions">${wrong.length ? `<button class="btn btn-main" data-act="retry">まちがえた ${wrong.length}問に リベンジ</button>` : ''}${sess.mode !== 'retry' ? `<button class="btn ${wrong.length ? 'btn-sub' : 'btn-main'}" data-act="start" data-v="${sess.mode}"${sess.fixedLv ? ` data-lv="${sess.fixedLv}"` : ''}>もう1回 同じ練習</button>` : ''}<button class="btn btn-line" data-act="tab" data-v="mine">じぶんの記録を見る</button><button class="btn btn-line" data-act="tab" data-v="home">はじめの画面へ</button></div>${wrong.length ? '<p class="note">リベンジは、まちがえた問題と 同じ種類の問題です (数はかわります)。</p>' : ''}</section>`;
   return h;
 }
@@ -393,7 +408,7 @@ function resultHTML() {
 const RANKS = [[0, '計算のたまご'], [500, '計算ひよこ'], [1500, '計算みならい'], [3000, '計算がんばりや'], [5000, '計算いちにんまえ'], [8000, '計算じょうず'], [12000, '計算たつじん'], [17000, '計算めいじん'], [23000, '計算マスター'], [30000, '計算はかせ']];
 function totalXP() { return state.xp != null ? state.xp : state.sessions.reduce((a, x) => a + (x.score || 0), 0); }
 function rankOf(xp) { let i = 0; RANKS.forEach(([t], k) => { if (xp >= t) i = k; }); return { i, name: RANKS[i][1], from: RANKS[i][0], next: RANKS[i + 1] ? RANKS[i + 1][0] : null }; }
-const courseLabel = (k) => { const [m, lv] = k.split(':'); return lv ? `${m} レベル${lv}` : `${m} ${STAGES[m].levels ? '1→5' : ''}`.trim(); };
+const courseLabel = (k) => { const [m, lv] = k.split(':'); return lv ? `${m} レベル${lv}` : `${m} ${STAGES[m].levels ? `1→${maxLevel(m)}` : ''}`.trim(); };
 // 10問を最後まで答えた練習 (古い順)
 function courseRuns(k) { return state.sessions.filter((x) => !x.quit && x.mode !== 'auto' && x.mode !== 'retry' && sessKey(x.mode, x.lv) === k && x.items.filter((i) => !i.extra).length >= SESSION_LEN).slice().reverse(); }
 // 点数の折れ線 (1本だけ・小さく)。ふれると点数が出る
@@ -441,7 +456,7 @@ function mineHTML() {
   for (const t of Object.keys(TRACKS)) {
     TRACKS[t].stages.forEach((st) => {
       const keys = STAGES[st].levels ? [...Object.keys(STAGES[st].levels).map((n) => `${st}:${n}`), st] : [st];
-      h += `<div class="map-row"><div class="map-st"><span class="code">${st}</span>${STAGES[st].name}</div><div class="map-cells">${keys.map((k) => { const b = state.best[k]; const m = b && b.medal ? b.medal : 0; const lv = k.split(':')[1]; return `<button class="cell${m ? ' got' : b ? ' tried' : ''}" data-act="course" data-v="${k}" aria-label="${courseLabel(k)} ${m ? MEDAL[m] + 'メダル' : b ? 'チャレンジ中' : 'まだ'}">${m ? medalHTML(m) : `<span class="empty">${b ? '…' : ''}</span>`}<span class="cl">${lv ? `Lv${lv}` : STAGES[st].levels ? '1→5' : '10問'}</span>${b && b.score ? `<span class="cs">${b.score}点</span>` : ''}</button>`; }).join('')}</div></div>`;
+      h += `<div class="map-row"><div class="map-st"><span class="code">${st}</span>${STAGES[st].name}</div><div class="map-cells">${keys.map((k) => { const b = state.best[k]; const m = b && b.medal ? b.medal : 0; const lv = k.split(':')[1]; return `<button class="cell${m ? ' got' : b ? ' tried' : ''}" data-act="course" data-v="${k}" aria-label="${courseLabel(k)} ${m ? MEDAL[m] + 'メダル' : b ? 'チャレンジ中' : 'まだ'}">${m ? medalHTML(m) : `<span class="empty">${b ? '…' : ''}</span>`}<span class="cl">${lv ? `Lv${lv}` : STAGES[st].levels ? `1→${maxLevel(st)}` : '10問'}</span>${b && b.score ? `<span class="cs">${b.score}点</span>` : ''}</button>`; }).join('')}</div></div>`;
     });
   }
   h += '</div></div>';
@@ -819,6 +834,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'course') { const [m, lv] = v.split(':'); startSession(m, lv || null); window.scrollTo(0, 0); }
   else if (a === 'retry') { const w = sess.saved.items.filter((x) => !x.ok); startSession('retry', null, w.map((x) => ({ type: x.type, level: x.level }))); window.scrollTo(0, 0); }
   else if (a === 'explain') showExplain();
+  else if (a === 'split') { if (sess && sess.problem && sess.problem.split) { sess.splitOpen = true; render(); } }
   else if (a === 'side') { if (v === 'explain') showExplain(); else { sess.sideTab = 'memo'; render(); } }
   else if (a === 'fprev') { sess.frame = Math.max(0, sess.frame - 1); render(); }
   else if (a === 'fnext') { sess.frame = Math.min(frames().length - 1, sess.frame + 1); if (sess.phase === 'done') { const ts = state.typeStats[sess.problem.type]; if (ts && !sess.reviewed) { ts.review++; sess.reviewed = true; saveLocal(); } const it = sess.items[sess.items.length - 1]; if (it && !it.ok && !it.review && sess.frame === frames().length - 1) { it.review = true; it.pts += PTS.review; sess.score += PTS.review; } } render(); }

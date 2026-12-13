@@ -563,15 +563,16 @@ function figUnitPlace(big, small, ratio, V) {
 
 // ===== 問題の種類 =====
 // 各問題: {type, stage, level, html, text, slots:[{value:Fr, unit, prefer}], choices?, answerChoice?, explain: ()=>frames}
-// levels をもつステップは、10問の中で レベル1 → 5 と だんだん むずかしくなる
+// levels をもつステップは、10問の中で レベル1 → 5 (整数は 1 → 6) と だんだん むずかしくなる
 const STAGES = {
   A1: { track: 'A', name: '整数の計算', levels: {
     1: { name: '2けたの たし算・ひき算', types: ['int_add', 'int_sub'] },
     2: { name: '3けたの たし算・ひき算 (くり上がり・くり下がり)', types: ['int_add', 'int_sub'] },
     3: { name: '× 1けた、÷ 1けた', types: ['int_mul', 'int_div'] },
-    4: { name: '× 2けた、÷ 2けた', types: ['int_mul', 'int_div'] },
-    5: { name: '大きい数の × ÷、暗算のくふう', types: ['int_mul', 'int_div', 'mental'] },
-  } },
+    4: { name: '3けた × 1けた、4けた ÷ 1けた', types: ['int_mul', 'int_div'] },
+    5: { name: '× 2けた、÷ 2けた', types: ['int_mul', 'int_div'] },
+    6: { name: '大きい数の × ÷、暗算のくふう', types: ['int_mul', 'int_div', 'mental'] },
+  }, ramp: [1, 2, 3, 3, 4, 4, 5, 5, 6, 6] },
   A2: { track: 'A', name: '小数の計算', levels: {
     1: { name: '小数の たし算・ひき算 (けたが同じ)', types: ['dec_add', 'dec_sub'] },
     2: { name: 'けた数のちがう小数の たし算・ひき算', types: ['dec_add', 'dec_sub'] },
@@ -593,6 +594,9 @@ const STAGES = {
 };
 for (const st of Object.values(STAGES)) if (st.levels) st.types = [...new Set(Object.values(st.levels).flatMap((l) => l.types))];
 const LEVEL_RAMP = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]; // 10問の何問目がどのレベルか
+// ステップごとのレベルの上がり方 (整数は 6段) と いちばん上のレベル
+const rampOf = (st) => (STAGES[st] && STAGES[st].ramp) || LEVEL_RAMP;
+const maxLevel = (st) => (STAGES[st] && STAGES[st].levels ? Object.keys(STAGES[st].levels).length : 0);
 const TRACKS = { A: { name: '計算のしくみ', stages: ['A1', 'A2', 'A3', 'A4'] }, B: { name: '単位と速さ', stages: ['B1', 'B2', 'B3', 'B4', 'B5'] }, C: { name: 'お金とくらし', stages: ['C1', 'C2', 'C3', 'C4'] } };
 const TYPE_NAMES = {
   int_add: '整数のたし算', int_sub: '整数のひき算', int_mul: '整数のかけ算', int_div: '整数のわり算', mental: '暗算のくふう',
@@ -933,17 +937,41 @@ GEN.int_sub = (lv = 1) => {
     else { const a = ri(201, 999), b = ri(102, a - 50); const da = digitsOf(a), db = digitsOf(b); if (db.length === 3 && (da[2] < db[2] || da[1] < db[1])) return subProblem(String(a), String(b)); }
   }
 };
-function mulProblem(a, b) { const v = Fr.dec(a).mul(Fr.dec(b)); return { html: `${a} × ${b} =`, text: `${a} × ${b}`, slots: [slot(v)], explain: () => withHissan(conceptMulFrames(a, b).concat(pvMulFrames(a, b)), mulFrames(a, b)) }; }
-function divProblem(a, b, q) { return { html: `${a} ÷ ${b} =`, text: `${a} ÷ ${b}`, slots: [slot(q)], explain: () => withHissan(conceptDivFrames(a, b).concat(pvDivFrames(a, b)), divFrames(a, b)) }; }
+function mulProblem(a, b) { const v = Fr.dec(a).mul(Fr.dec(b)); const isInt = !a.includes('.') && !b.includes('.'); return { html: `${a} × ${b} =`, text: `${a} × ${b}`, slots: [slot(v)], explain: () => withHissan(conceptMulFrames(a, b).concat(pvMulFrames(a, b)), mulFrames(a, b)), split: isInt && (+b >= 10 || +a >= 100) ? () => splitMulHint(a, b) : null }; }
+function divProblem(a, b, q) { const isInt = !a.includes('.') && !b.includes('.'); return { html: `${a} ÷ ${b} =`, text: `${a} ÷ ${b}`, slots: [slot(q)], explain: () => withHissan(conceptDivFrames(a, b).concat(pvDivFrames(a, b)), divFrames(a, b)), split: isInt && (+b >= 10 || +a >= 1000) ? () => splitDivHint(a, b) : null }; }
+// --- 分けて考えるヒント (答えは出さず、分け方だけを見せる) ---
+function splitMulHint(aS, bS) {
+  const splitB = bS.length >= 2; // 2けたを かけるなら かける数を、1けたなら かけられる数を 位ごとに分ける
+  const parts = splitB ? partsStr(bS) : partsStr(aS); const other = splitB ? aS : bS;
+  const expr = (p) => (splitB ? `${aS} × ${p}` : `${p} × ${bS}`);
+  const fig = figArea({ cols: parts.map((p) => ({ s: p })), rows: [{ s: other }], cells: [parts.map(() => ({ s: '?' }))], leftNote: `${splitB ? bS : aS} を 位ごとに 分ける`, label: '分けて考える面積図' });
+  const lines = parts.map((p) => {
+    const ps = String(p); const big = /^\d0+$/.test(ps); const times = 10 ** (ps.length - 1);
+    const hint = big ? (splitB ? `← ${aS} × ${ps[0]} の ${times}倍` : `← ${ps[0]} × ${bS} の ${times}倍`) : '';
+    return `${expr(p)} = □ <small>${hint}</small>`;
+  });
+  return { fig, text: `${splitB ? bS : aS} を ${parts.join(' と ')} に分けると、小さい計算になります。<br>${lines.join('<br>')}<br>さいごに □ を ぜんぶ たすと、${aS} × ${bS} の答えです。` };
+}
+function splitDivHint(aS, bS) {
+  const d = +bS; const A = String(aS);
+  let k = 1; while (k < A.length && +A.slice(0, k) < d) k++;
+  const head = A.slice(0, k);
+  const ns = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  const fig = figTable(['', ...ns.map((i) => `×${i}`)], [[`${bS}`, ...ns.map((i) => String(d * i))]]) + '<p class="note" style="margin:4px 0 0">わる数 ' + bS + ' の だん</p>';
+  if (k >= A.length) return { fig, text: `${A} の中に ${bS} が いくつ入るかを考えます。<br>上の表で、${A} を こえない いちばん大きい数を さがしましょう。` };
+  return { fig, text: `大きい位から 少しずつ分けます。<br>はじめは ${A} の 上から ${k}けた「${head}」の中に ${bS} が いくつ入るかを考えます。<br>上の表で、${head} を こえない いちばん大きい数を さがしましょう。<br>入った数を ひいて、のこりに 次の位を おろして、また同じようにくり返します。` };
+}
 GEN.int_mul = (lv = 3) => {
   if (lv <= 3) return mulProblem(String(ri(12, 98)), String(ri(3, 9)));
-  if (lv === 4) return mulProblem(String(ri(12, 98)), String(noZeroInt(12, 59)));
+  if (lv === 4) return mulProblem(String(ri(102, 987)), String(ri(3, 9)));
+  if (lv === 5) return mulProblem(String(ri(12, 98)), String(noZeroInt(12, 59)));
   return mulProblem(String(ri(102, 987)), String(noZeroInt(12, 89)));
 };
 GEN.int_div = (lv = 3) => {
   let d, q;
   if (lv <= 3) { d = ri(2, 9); q = ri(12, 99); }
-  else if (lv === 4) { for (;;) { d = ri(12, 48); q = ri(3, 9); if (d * q >= 100) break; } }
+  else if (lv === 4) { for (;;) { d = ri(3, 9); q = ri(112, 999); if (d * q >= 1000) break; } }
+  else if (lv === 5) { for (;;) { d = ri(12, 48); q = ri(3, 9); if (d * q >= 100) break; } }
   else { d = ri(12, 48); q = ri(12, 99) * (rnd() < 0.25 ? 10 : 1); }
   return divProblem(String(d * q), String(d), q);
 };
@@ -2224,4 +2252,4 @@ function makeProblem(type, level) {
   return p;
 }
 
-if (typeof module !== 'undefined') module.exports = { Fr, GEN, makeProblem, LESSONS, STAGES, TRACKS, LEVEL_RAMP, levelTypes, judgeSlot, parseAnswer, addSubFrames, mulFrames, divFrames, exprSteps, gridHTML, setRnd: (f) => { rnd = f; } };
+if (typeof module !== 'undefined') module.exports = { Fr, GEN, makeProblem, LESSONS, STAGES, TRACKS, LEVEL_RAMP, rampOf, maxLevel, levelTypes, judgeSlot, parseAnswer, addSubFrames, mulFrames, divFrames, exprSteps, gridHTML, setRnd: (f) => { rnd = f; } };
